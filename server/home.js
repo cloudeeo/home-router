@@ -73,13 +73,16 @@ export function applyCommand(device, text) {
       return { ok: true, facts: { kind: 'heating', room: r, on: h.on, target: h.target }, summary: h.on ? `${cap(r)} heating set to ${h.target}°C` : `${cap(r)} heating off` }
     }
     case 'garage':
-      home.garage.open = !has(lower, /\b(close|chiudi|ferme)\b/)
+      // Only the part of the request about the garage: in "Apri la porta del garage e chiudi le tapparelle"
+      // the "chiudi" is for the shutters
+      home.garage.open = !has(clauseAbout(lower, /\bgarage\b/), /\b(close|chiudi|ferme)\b/)
       return { ok: true, facts: { kind: 'garage', open: home.garage.open }, summary: home.garage.open ? 'Garage door open' : 'Garage door closed' }
     case 'door':
-      home.door.locked = !has(lower, /\b(unlock|sblocca|apri|d[ée]verrouille|ouvre)\b/)
+      // "porta" alone is the front door; a clause about the garage door is skipped
+      home.door.locked = !has(clauseAbout(lower, DOOR_WORDS, /\bgarage\b/), /\b(unlock|sblocca|apri|d[ée]verrouille|ouvre)\b/)
       return { ok: true, facts: { kind: 'door', locked: home.door.locked }, summary: home.door.locked ? 'Front door locked' : 'Front door unlocked' }
     case 'vacuum':
-      home.vacuum.running = !has(lower, /\b(stop|pause|ferma|arr[êe]te)\b/)
+      home.vacuum.running = !has(clauseAbout(lower, VACUUM_WORDS), /\b(stop|pause|ferma|arr[êe]te)\b/)
       return { ok: true, facts: { kind: 'vacuum', running: home.vacuum.running }, summary: home.vacuum.running ? 'Robot vacuum started' : 'Robot vacuum stopped' }
     case 'reminder': {
       const timer = lower.match(/(\d+)\s*(minutes?|mins?|hours?|minuti|ore|heures?)/)
@@ -91,6 +94,15 @@ export function applyCommand(device, text) {
     default:
       return { ok: false, summary: 'I could not tell which device you meant' }
   }
+}
+
+const DOOR_WORDS = /\b(door|lock|unlock|porta|ingresso|serratura|blocca|sblocca|porte|serrure|verrouille|d[ée]verrouille)\b/
+const VACUUM_WORDS = /\b(vacuum|robot|aspirapolvere|aspiratore|aspirateur)\b/
+
+// The clause of a compound request (split at commas and at "and" in English, Italian, French) that matches re
+// and not skip; the whole text when none does
+function clauseAbout(lower, re, skip = null) {
+  return lower.split(/[,;]|\b(?:and|then|e|ed|poi|et|puis)\b/).find((part) => re.test(part) && !skip?.test(part)) ?? lower
 }
 
 function cap(s) {
