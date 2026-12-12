@@ -99,10 +99,35 @@ export function applyCommand(device, text) {
 const DOOR_WORDS = /\b(door|lock|unlock|porta|ingresso|serratura|blocca|sblocca|porte|serrure|verrouille|d[ée]verrouille)\b/
 const VACUUM_WORDS = /\b(vacuum|robot|aspirapolvere|aspiratore|aspirateur)\b/
 
+// Words that name each device, on text without accents. Reminders are never split: "Ricordami di spegnere la luce
+// e chiudere il garage" is one reminder, not two commands.
+const DEVICE_WORDS = {
+  garage: /\bgarage\b/,
+  door: DOOR_WORDS,
+  lights: /\b(lights?|lamps?|luce|luci|lampada|lampadario|lumieres?|lampes?)\b/,
+  heating: /\b(heating|thermostat|radiators?|riscaldamento|termostato|termosifoni|caloriferi|chauffage|radiateurs?)\b/,
+  vacuum: VACUUM_WORDS,
+}
+const CLAUSE_SPLIT = /[,;]|\b(?:and|then|e|ed|poi|et|puis)\b/
+
+// Splits "accendi la luce in cucina e abbassa il riscaldamento a 19 gradi" into one command per device.
+// Returns [{ device, text }]: the router's single device and the whole text unless at least two clauses each
+// name a device (garage before door, so "la porta del garage" is the garage).
+export function splitCommands(text, device) {
+  const single = [{ device, text }]
+  if (device === 'reminder') return single
+  const found = []
+  for (const part of plain(text).split(CLAUSE_SPLIT)) {
+    const d = Object.keys(DEVICE_WORDS).find((k) => DEVICE_WORDS[k].test(part))
+    if (d) found.push({ device: d, text: part.trim() })
+  }
+  return found.length >= 2 ? found : single
+}
+
 // The clause of a compound request (split at commas and at "and" in English, Italian, French) that matches re
 // and not skip; the whole text when none does
 function clauseAbout(lower, re, skip = null) {
-  return lower.split(/[,;]|\b(?:and|then|e|ed|poi|et|puis)\b/).find((part) => re.test(part) && !skip?.test(part)) ?? lower
+  return lower.split(CLAUSE_SPLIT).find((part) => re.test(part) && !skip?.test(part)) ?? lower
 }
 
 function cap(s) {

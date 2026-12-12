@@ -7,7 +7,7 @@
 // the request goes to the local LLM, and nothing is switched or sent online.
 import crypto from 'node:crypto'
 import { classify, pickDevice } from './intents.js'
-import { applyCommand, home } from './home.js'
+import { applyCommand, splitCommands, home } from './home.js'
 import { searchDocs } from './docs.js'
 import { webSearch } from './search.js'
 import { streamChat, VOICE_SYSTEM } from './llm.js'
@@ -79,11 +79,20 @@ export async function handleRequest(text, emit, opts = {}) {
   }
 }
 
-// The device comes from the router; the operation (on/off, a level, a temperature) is read from the words by home.js
+// The device comes from the router; the operation (on/off, a level, a temperature) is read from the words by home.js.
+// A request with several commands ("accendi la luce e abbassa il riscaldamento") runs one per device: the event
+// keeps the first command's fields and lists all of them in `commands`.
 function runAction(text, emit, t0, device, reason) {
-  const result = applyCommand(device, text)
-  emit('route', { route: 'action', reason })
-  emit('action', { device, ok: result.ok, summary: result.summary, facts: result.facts })
+  const commands = splitCommands(text, device).map((c) => ({ device: c.device, ...applyCommand(c.device, c.text) }))
+  const [first] = commands
+  emit('route', { route: 'action', reason: commands.length > 1 ? `${reason}; ${commands.length} commands: ${commands.map((c) => c.device).join(', ')}` : reason })
+  emit('action', {
+    device: first.device,
+    ok: commands.every((c) => c.ok),
+    summary: commands.map((c) => c.summary).join('. '),
+    facts: first.facts,
+    commands: commands.map(({ device, ok, summary, facts }) => ({ device, ok, summary, facts })),
+  })
   emit('home', home)
   emit('done', { totalMs: Math.round(performance.now() - t0) })
 }

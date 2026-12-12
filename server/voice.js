@@ -139,6 +139,18 @@ function actionPhrase(f, lang) {
   const table = { it, fr, en }[lang] || en
   return (table[f.kind] || (() => ''))()
 }
+// Several commands in one reply: "Fatto, luce cucina al 100 per cento. Riscaldamento soggiorno a 19 gradi."
+// ("Fatto" / "C'est fait" / "Done" only once)
+function actionsPhrase(commands, lang) {
+  return commands
+    .map((c, i) => {
+      const s = actionPhrase(c.facts, lang)
+      if (i === 0) return s
+      const rest = s.replace(/^(Fatto|C'est fait|Done), /, '')
+      return rest.charAt(0).toUpperCase() + rest.slice(1)
+    })
+    .join(' ')
+}
 const PHRASES = {
   askSearch: { it: 'Per questo devo cercare su internet. Vuoi che lo faccia?', fr: 'Pour cela je dois chercher sur internet. Tu veux que je le fasse ?', en: 'I need to search the web for this. Shall I?' },
   denied: { it: "D'accordo, resta tutto in casa.", fr: "D'accord, tout reste à la maison.", en: 'OK, nothing leaves the house.' },
@@ -375,7 +387,7 @@ export async function handleVoice(wav, opts = {}) {
       pendingSearch = { id: events.permission.id, lang, at: Date.now() }
       reply = PHRASES.askSearch[lang]
     } else if (events.action) {
-      reply = events.action.ok && events.action.facts ? actionPhrase(events.action.facts, lang) : PHRASES.notUnderstood[lang]
+      reply = events.action.ok && events.action.facts ? actionsPhrase(events.action.commands || [events.action], lang) : PHRASES.notUnderstood[lang]
     } else {
       reply = events.reply.trim() || (failed?.llm ? PHRASES.llmDown : PHRASES.error)[lang]
     }
