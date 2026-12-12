@@ -6,6 +6,13 @@
 // at about 1 s per request on the GPU (qvac-lab MEASUREMENTS.md, section 11). So Laya answers first (~0.25 s) and
 // BotPsy only decides when Laya is below the threshold.
 //
+// With a general model and thinking off (SECOND_MODEL=qwen35-4b SECOND_THINK=0) the request is streamed: qvac serve
+// sends a tool call whole at the end, but plain text at once, so the first text means "chat" and the request is
+// aborted there instead of letting the model write its whole answer. Qwen3.5 4B this way (loaded with
+// `tools: true` in the qvac serve config): 40/40 and 39/40 on the Italian cases in two runs, 0.7-1.2 s for a tool
+// call and about 0.35 s for chat on the RTX 3060 (BotPsy with thinking: 3-11 s on longer spoken requests).
+// max_tokens caps a request with several commands.
+//
 // Only the route and the device are used. The operation (on/off, up/down, a percentage) is still read from the
 // user's words by home.js: BotPsy sometimes returned "on" for "Spegni le luci", and the text never lies about that.
 import { config } from './config.js'
@@ -69,8 +76,8 @@ const TOOL_TO_INTENT = { control_device: 'action', web_search: 'search', search_
 function body(text) {
   return {
     model: config.secondModel,
-    stream: false,
-    max_tokens: 2048,
+    stream: true,
+    max_tokens: config.secondThink ? 2048 : 160,
     temperature: 0.3,
     top_p: 0.95,
     top_k: 20,
@@ -114,6 +121,33 @@ export function readDecision(message, text = '') {
   return out
 }
 
+// Reads the SSE stream into { tool_calls }. Stops at the first non-empty text: no tool call is coming, so the route
+// is chat. Cancelling the body closes the connection and qvac serve stops generating.
+async function readStream(res) {
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  const toolCalls = []
+  let buf = ''
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim()
+      buf = buf.slice(i + 1)
+      if (!line.startsWith('data:') || line === 'data: [DONE]') continue
+      const delta = JSON.parse(line.slice(5))?.choices?.[0]?.delta || {}
+      if (delta.tool_calls) toolCalls.push(...delta.tool_calls)
+      else if (delta.content?.trim()) {
+        await reader.cancel()
+        return { tool_calls: [] }
+      }
+    }
+  }
+  return { tool_calls: toolCalls }
+}
+
 // Returns { intent, device?, tool, args, ms, model } or null when the second router is off or fails
 // (HTTP error, timeout, model not loaded): the caller then keeps Laya's unsure fallback.
 export async function secondOpinion(text) {
@@ -130,8 +164,8 @@ export async function secondOpinion(text) {
       console.log(`[second] ${config.secondModel}: HTTP ${res.status}, keeping Laya's fallback`)
       return null
     }
-    const json = await res.json()
-    const decision = readDecision(json?.choices?.[0]?.message, text)
+    const message = await readStream(res)
+    const decision = readDecision(message, text)
     return { ...decision, ms: Math.round(performance.now() - t0), model: config.secondModel }
   } catch (err) {
     console.log(`[second] ${config.secondModel}: ${err?.name === 'TimeoutError' ? `no answer in ${config.secondTimeoutMs} ms` : err?.message || err}, keeping Laya's fallback`)
