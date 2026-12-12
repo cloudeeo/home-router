@@ -13,12 +13,14 @@ import { webSearch } from './search.js'
 import { streamChat, VOICE_SYSTEM } from './llm.js'
 import { config } from './config.js'
 import { clockAnswer } from './clock.js'
+import { mathAnswer } from './math.js'
 import { needsLiveInfo } from './live.js'
 import { secondOpinion } from './second.js'
 
 const pending = new Map() // search id -> { query, created }
 
 // opts.voice: the reply will be spoken, so the LLM answers short, in the language of the question
+// opts.lang: the device's language (voice requests), used by direct answers when the words do not tell
 export async function handleRequest(text, emit, opts = {}) {
   const t0 = performance.now()
   // Time and date questions are answered from the server clock: exact, instant, no model call
@@ -26,6 +28,14 @@ export async function handleRequest(text, emit, opts = {}) {
   if (clock) {
     emit('route', { route: 'clock', reason: 'Time or date question: answered from the server clock, no model call' })
     emit('token', { text: clock })
+    emit('done', { totalMs: Math.round(performance.now() - t0) })
+    return
+  }
+  // Arithmetic is computed on the server: exact and instant, where a 4B LLM gets 17×23 wrong
+  const math = mathAnswer(text, { lang: opts.lang, voice: opts.voice })
+  if (math) {
+    emit('route', { route: 'math', reason: 'Arithmetic: computed on the server, no model call' })
+    emit('token', { text: math })
     emit('done', { totalMs: Math.round(performance.now() - t0) })
     return
   }

@@ -377,7 +377,7 @@ export async function handleVoice(wav, opts = {}) {
     pendingSearch = null
     let failed = null
     try {
-      await handleRequest(transcript, emit, { voice: true })
+      await handleRequest(transcript, emit, { voice: true, lang })
     } catch (err) {
       console.error(`voice: request failed: ${err.message}`)
       events.error = err.message
