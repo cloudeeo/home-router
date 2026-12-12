@@ -113,15 +113,46 @@ const CLAUSE_SPLIT = /[,;]|\b(?:and|then|e|ed|poi|et|puis)\b/
 // Splits "accendi la luce in cucina e abbassa il riscaldamento a 19 gradi" into one command per device.
 // Returns [{ device, text }]: the router's single device and the whole text unless at least two clauses each
 // name a device (garage before door, so "la porta del garage" is the garage).
+// A clause that names only a room continues the previous command on lights or heating:
+// - "e spegni quella in salotto": a pronoun and its own verb, so the clause runs as it is
+// - "e in salotto", "e in camera al 30 per cento": no verb, so the previous command is repeated for that room
+// Any other clause without a device ("e chiudi le tapparelle della camera") is ignored.
 export function splitCommands(text, device) {
   const single = [{ device, text }]
   if (device === 'reminder') return single
   const found = []
-  for (const part of plain(text).split(CLAUSE_SPLIT)) {
+  for (const raw of plain(text).split(CLAUSE_SPLIT)) {
+    const part = raw.trim()
     const d = Object.keys(DEVICE_WORDS).find((k) => DEVICE_WORDS[k].test(part))
-    if (d) found.push({ device: d, text: part.trim() })
+    if (d) {
+      found.push({ device: d, text: part })
+      continue
+    }
+    const prev = found.at(-1)
+    const r = ROOMS.find((k) => ROOM_WORDS[k].test(part))
+    if (!prev || !r || !ROOM_DEVICES.includes(prev.device)) continue
+    if (PRONOUN.test(part)) found.push({ device: prev.device, text: part })
+    else if (!VERB.test(part)) found.push({ device: prev.device, text: inRoom(prev.text, part.match(ROOM_WORDS[r])[0], part, prev.device) })
   }
   return found.length >= 2 ? found : single
+}
+
+// Devices that have rooms, and the words that mark a clause as continuing the previous command
+const ROOM_DEVICES = ['lights', 'heating']
+const PRONOUN = /\b(quell[aeio]|those|that one|the ones?|celle|celles|celui|ceux)\b/
+const VERB = /\b(accendi|spegni|alza|abbassa|apri|chiudi|avvia|ferma|metti|imposta|regola|turn|switch|set|dim|open|close|lock|unlock|start|stop|allume|eteins|ouvre|ferme|monte|baisse|lance|arrete|mets|regle)\b/
+
+// The previous clause for another room: "accendi la luce in cucina" + "e in salotto al 30 per cento" ->
+// "accendi la luce in salotto 30 per cento". The new clause's value replaces the previous one; a bare number
+// ("e a 18 in camera") gets the device's unit.
+const VALUE = /\b\d{1,3}(?:[.,]\d)?\s*(?:%|percent|per ?cento|pour ?cent|°|degrees?|gradi|degres?)?/
+function inRoom(prevText, roomWord, part, device) {
+  const prevRoom = ROOMS.find((k) => ROOM_WORDS[k].test(prevText))
+  const base = prevRoom ? prevText.replace(new RegExp(ROOM_WORDS[prevRoom].source, 'g'), roomWord) : `${prevText} in ${roomWord}`
+  const value = part.match(VALUE)?.[0].trim()
+  if (!value) return base
+  const unit = /\d$/.test(value) ? (device === 'heating' ? ' gradi' : ' per cento') : ''
+  return `${base.replace(VALUE, '').trim()} ${value}${unit}`
 }
 
 // The clause of a compound request (split at commas and at "and" in English, Italian, French) that matches re
